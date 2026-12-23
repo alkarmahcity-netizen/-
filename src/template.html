@@ -243,6 +243,9 @@ details.card[open] summary{margin-bottom:12px}
   <section class="view" id="v-ledger" hidden></section>
   <section class="view" id="v-tb" hidden></section>
   <section class="view" id="v-coa" hidden></section>
+  <section class="view" id="v-accv" hidden></section>
+  <section class="view" id="v-recon" hidden></section>
+  <section class="view" id="v-amana" hidden></section>
 
   <p class="foot">المصدر: ملف الموقف المالي العام 31-10-2026 وملف إعادة الاستقرار والمنافذ الحدودية، مضافاً إليها ما يُسجَّل في النظام. الأرقام بالدينار العراقي (د.ع).</p>
 </main>
@@ -328,6 +331,7 @@ const RULES=[
  {id:"loanover",sev:"bad",t:"قروض مصرفية تتجاوز السلف غير المصروفة",d:"القرض القائم للمصرف أكبر من السلف غير المصروفة للمشروع، فلن تكفي دفعات السلف لتسديده.",f:p=>p.loanOut>p.pend+1},
  {id:"partial",sev:"info",t:"سلف مصروفة جزئياً",d:"صُرف جزء من السلفة ويبقى الباقي مستحقاً للشركة.",f:p=>p.advs.some(a=>a.stage==="partial")},
  {id:"loans",sev:"info",t:"مشاريع عليها قروض مصرفية قائمة",d:"الشركة اقترضت من مصرف بضمان سلفها. حوّل دفعات السلف إلى المصرف حتى يُسدَّد القرض.",f:p=>p.loanOut>0},
+ {id:"accdiff",sev:"warn",t:"فرق مع سجل الحسابات",d:"المصروف الكلي في سجل قسم الحسابات (السنوات السابقة مع السنة الحالية) يختلف عن المصروف في المالية.",f:p=>!!p.accp&&accCmp(p.accp,p).k!=="ok"},
  {id:"engahead",sev:"bad",t:"الصرف يسبق الإنجاز الفني",d:"نسبة الصرف في المالية أعلى من نسبة الإنجاز الفعلي في نظام الشؤون الهندسية بأكثر من 10 نقاط.",f:p=>!!p.eng&&p.eng.act>0&&p.rate!=null&&p.rate*100>p.eng.act+10},
  {id:"engstop",sev:"warn",t:"مشروع متوقف هندسياً وعليه سلف للصرف",d:"المشروع متوقف أو مسحوب العمل في النظام الهندسي، وعليه سلف بانتظار الصرف.",f:p=>!!p.eng&&engStopped(p.eng)&&p.pend>0},
  {id:"engc",sev:"warn",t:"مبلغ العقد يختلف عن النظام الهندسي",d:"مبلغ العقد بعد التغيير في المالية لا يساوي الكلفة الكلية (العقد مع أوامر التغيير) في النظام الهندسي.",f:p=>!!p.eng&&p.eng.total>0&&p.c>0&&Math.abs(p.eng.total-p.c)>Math.max(1000,p.c*0.001)},
@@ -379,7 +383,7 @@ function recompute(){
     e.k=norm(e.nm+" "+e.co+" "+(e.cno||""));e.ck=coKey(e.co);return e});
   EM=Object.fromEntries(E.map(e=>[e.id,e]));
   ALLOC=allocAgg();
-  engAttach();
+  engAttach();accAttach();
   SOURCES=["الكل",...new Set(E.map(p=>p.src))];
 }
 const inSrc=e=>S.src==="الكل"||e.src===S.src;
@@ -877,6 +881,7 @@ setInterval(()=>{if(S.wasUnl&&!isUnlocked())doLock(true)},15000);
 const CHAPTERS=["تعويضات الموظفين","المستلزمات الخدمية","المستلزمات السلعية","صيانة الموجودات","الموجودات غير المالية","المنح والإعانات والرعاية الاجتماعية","النفقات الأخرى"];
 const EMP_ST=["مستمر","مجاز","منقول","متقاعد","مستقيل","متوفى"];
 let OPL=[],OPX=[],EMPC=[],EMP=[],JVS=[],IMPB=[],COA={map:{},custom:[]},ENTC=null,IMPWB=null;
+let ACCX=[],ACCXC=[],ACCP=[],ACCPC=[],AMN=[],AMNC=[],ACCI={byName:{},byPid:{},xByPid:{}};
 const opKey=(yr,code)=>String(yr)+"_"+String(code).replace(/[^A-Za-z0-9_\-.~:@+؀-ۿ]/g,"_").replace(/[؀-ۿ]/g,c=>"u"+c.charCodeAt(0).toString(16));
 const opLine=(yr,code)=>OPL.find(l=>String(l.yr)===String(yr)&&String(l.code)===String(code));
 const opSpent=(yr,code)=>OPX.filter(v=>v.st!=="cancelled"&&String(v.yr)===String(yr)&&String(v.code)===String(code)).reduce((s,v)=>s+(+v.gross||0),0);
@@ -1103,7 +1108,7 @@ function impLoadSheet(name){const k=S.dr.imp;const ws=IMPWB.Sheets[name];const a
 function impCheck(){const k=S.dr.imp,C=IMPORTS[k],I=S.imp;const vals=I.rows.map(r=>{const v={};for(const f of C.fields){const j=I.map[f.k];v[f.k]=j>=0?cellVal(r[j],f.t):undefined}return v});
   const miss=C.fields.filter(f=>f.req&&!(I.map[f.k]>=0));I.miss=miss.map(f=>f.l);I.res=miss.length?[]:C.check(vals)}
 async function impFile(file){const k=S.dr.imp;try{const X=await loadXLSX();const buf=await file.arrayBuffer();IMPWB=X.read(buf,{type:"array",cellDates:true});
-  S.imp={file:file.name,sheets:IMPWB.SheetNames};if(k==="projupd"){const m=file.name.match(/(\d{1,2})[-_.](\d{1,2})[-_.](\d{4})/);S.imp.opts={date:m?`${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`:today(),addNew:false,src:/منافذ/.test(file.name)?"ملف منافذ حدودية":/استقرار/.test(file.name)?"ملف اعادة الاستقرار":SRC_MAIN,pl:""}}impLoadSheet(IMPWB.SheetNames[0]);S.dirty=false;renderDrawer()}catch(err){toast("تعذّرت قراءة الملف. تأكد أنه ملف Excel صالح.")}}
+  S.imp={file:file.name,sheets:IMPWB.SheetNames};if(k==="projupd"){const m=file.name.match(/(\d{1,2})[-_.](\d{1,2})[-_.](\d{4})/);S.imp.opts={date:m?`${m[3]}-${m[2].padStart(2,"0")}-${m[1].padStart(2,"0")}`:today(),addNew:false,src:/منافذ/.test(file.name)?"ملف منافذ حدودية":/استقرار/.test(file.name)?"ملف اعادة الاستقرار":SRC_MAIN,pl:""}}impLoadSheet(impBestSheet());S.dirty=false;renderDrawer()}catch(err){toast("تعذّرت قراءة الملف. تأكد أنه ملف Excel صالح.")}}
 const IST={new:["جديد","s-done"],neww:["جديد مع تنبيه","s-warn"],upd:["تحديث","s-info"],updw:["تحديث مع تنبيه","s-warn"],same:["بلا تغيير","s-idle"],err:["خطأ","s-bad"],nf:["غير موجود في النظام","s-warn"],skip:["سطر عنوان أو مجموع","s-idle"]};
 function drImport(){const k=S.dr.imp,C=IMPORTS[k],I=S.imp||{};const R=I.res||[];const c=s=>R.filter(r=>r.st===s).length;const ok=R.filter(r=>SAVE_ST.includes(r.st));
   const kf=C.fields.filter(f=>f.req).map(f=>f.k).concat(C.fields.find(f=>f.t==="num")?.k||[]).slice(0,4);
@@ -1138,18 +1143,21 @@ async function impTemplate(k){if(!DL){toast("التنزيل غير متاح في
 /* المحاسبة */
 const ATYPE={asset:"موجودات",liab:"أمانات ومطلوبات",fund:"تمويل",rev:"إيرادات",exp:"نفقات"};
 const SYSACC={BANK:{code:"9901",name:"النقد لدى المصرف (الحساب الجاري)",t:"asset"},FUND:{code:"9902",name:"التمويل المستلم من وزارة المالية",t:"fund"},RET:{code:"9903",name:"أمانات: التأمينات المحتجزة",t:"liab"},
-  TAX:{code:"9904",name:"أمانات: ضريبة الدخل المستقطعة",t:"liab"},OTHD:{code:"9905",name:"أمانات: استقطاعات أخرى",t:"liab"},FINE:{code:"9906",name:"إيرادات: الغرامات التأخيرية",t:"rev"},SEIZ:{code:"9907",name:"إيرادات: الضمانات المصادرة",t:"rev"}};
+  TAX:{code:"9904",name:"أمانات: ضريبة الدخل المستقطعة",t:"liab"},OTHD:{code:"9905",name:"أمانات: استقطاعات أخرى",t:"liab"},FINE:{code:"9906",name:"إيرادات: الغرامات التأخيرية",t:"rev"},SEIZ:{code:"9907",name:"إيرادات: الضمانات المصادرة",t:"rev"},OPADV:{code:"9908",name:"السلف التشغيلية",t:"asset"},PERF:{code:"9909",name:"أمانات: كفالة حسن الأداء",t:"liab"}};
 function accList(){const m=COA.map||{};const out=[];for(const [k,a] of Object.entries(SYSACC))out.push({k,...a,src:"أساسي",...(m[k]||{})});
   [...new Set(E.map(e=>e.pl))].sort().forEach((p,i)=>out.push({k:"P:"+p,code:"98"+String(i+1).padStart(2,"0"),name:"نفقات المشاريع الاستثمارية: "+p,t:"exp",src:"خطة استثمارية",...(m["P:"+p]||{})}));
   [...new Map(OPL.map(l=>[String(l.code),l])).values()].sort((a,b)=>String(a.code).localeCompare(String(b.code),"en",{numeric:true})).forEach(l=>out.push({k:"O:"+l.code,code:String(l.code),name:l.name,t:"exp",src:"بند تشغيلي",...(m["O:"+l.code]||{})}));
+  [...new Set(ACCX.map(v=>v.plan||"غير مصنف"))].sort().forEach((p,i)=>out.push({k:"X:"+p,code:"97"+String(i+1).padStart(2,"0"),name:"المصروف حسب مستندات الحسابات: "+p,t:"exp",src:"ملف الحسابات",...(m["X:"+p]||{})}));
   for(const c of (COA.custom||[]))out.push({k:"C:"+c.code,code:c.code,name:c.name,t:c.t||"asset",src:"مضاف"});return out}
 const accMap=()=>Object.fromEntries(accList().map(a=>[a.k,a]));
 function buildEntries(){const out=[];const add=(date,at,src,ref,desc,lines)=>{lines=lines.map(l=>({k:l.k,dr:Math.round(l.dr||0),cr:Math.round(l.cr||0)})).filter(l=>l.dr||l.cr);if(lines.length)out.push({date:String(date||String(at||"").slice(0,10)),at:at||"",src,ref:ref||"",desc,lines})};
+  const AY=accYears();const inAY=d=>AY.has(String(d||"").slice(0,4));
   for(const e of E){for(const a of e.advs){if(a.stage==="rejected")continue;const g=+a.gross||0;
-      for(const p of payList(a)){const f=g?(+p.amt||0)/g:0;const r=(+a.ret||0)*f,t=(+a.tax||0)*f,fi=(+a.fine||0)*f,o=(+a.oth||0)*f;const amt=+p.amt||0;
+      for(const p of payList(a)){if(inAY(p.date||p.at))continue;const f=g?(+p.amt||0)/g:0;const r=(+a.ret||0)*f,t=(+a.tax||0)*f,fi=(+a.fine||0)*f,o=(+a.oth||0)*f;const amt=+p.amt||0;
         add(p.date,p.at,"صرف سلفة مقاول",p.ref,`${p.pct!=null?p.pct+"% من ":""}السلفة ${advLabel(a)} — ${e.nm}${p.loanId?" (حُوّلت إلى المصرف المقرض)":""}`,[{k:"P:"+e.pl,dr:amt},{k:"BANK",cr:amt-Math.round(r)-Math.round(t)-Math.round(fi)-Math.round(o)},{k:"RET",cr:r},{k:"TAX",cr:t},{k:"FINE",cr:fi},{k:"OTHD",cr:o}])}}
-    for(const t of e.tx)if(t.type==="pay")add(t.date,t.at,"صرف مباشر",t.ref,"صرف مباشر — "+e.nm,[{k:"P:"+e.pl,dr:+t.amt||0},{k:"BANK",cr:+t.amt||0}]);
+    for(const t of e.tx)if(t.type==="pay"&&!inAY(t.date||t.at))add(t.date,t.at,"صرف مباشر",t.ref,"صرف مباشر — "+e.nm,[{k:"P:"+e.pl,dr:+t.amt||0},{k:"BANK",cr:+t.amt||0}]);
     for(const g of e.gs)if(g.st==="seized"){const h=(g.hist||[]).find(x=>x.act==="seize")||{};add(String(h.at||"").slice(0,10),h.at,"مصادرة ضمان",h.ref,`مصادرة ${g.kind} رقم ${g.no} — ${e.nm}`,[{k:"BANK",dr:+g.amt||0},{k:"SEIZ",cr:+g.amt||0}])}}
+  accEntries(add);
   for(const v of OPX){const L=[{k:"O:"+v.code,dr:+v.gross||0},{k:"BANK",cr:+v.net||0},{k:"RET",cr:+v.ret||0},{k:"TAX",cr:+v.tax||0},{k:"OTHD",cr:+v.oth||0}];
     add(v.date,v.at,"مستند صرف",`م.ص ${v.no}/${v.yr}${v.ref?" · صك "+v.ref:""}`,`${v.payee}${v.desc?" — "+v.desc:""}`,L);
     if(v.st==="cancelled")add(String(v.cancelAt||"").slice(0,10),v.cancelAt,"إلغاء مستند صرف",`م.ص ${v.no}/${v.yr}`,"قيد عكسي: "+(v.cancelWhy||""),L.map(l=>({k:l.k,dr:l.cr||0,cr:l.dr||0})))}
@@ -1250,9 +1258,208 @@ function opExport(X,wb,kind){const d=today();
   return null}
 
 /* المجموعات والتنقل */
-const GROUPS={inv:{t:"الموازنة الاستثمارية",v:["dash","projects","advances","allocs","guar","alerts","companies","eng"]},op:{t:"الموازنة التشغيلية",v:["op","opx","emps"]},acc:{t:"المحاسبة",v:["jv","ledger","tb","coa"]}};
+/* ===== ملفات قسم الحسابات: مستندات الصرف، سجل المشاريع بالتبويب، التنفيذ أمانة ===== */
+const ACCT_RX=/^(مصروف|امانات) ?\d{3,}/;
+const accAcctCols=hdr=>hdr.map((h,j)=>[norm(h),j]).filter(([h])=>ACCT_RX.test(h)||h==="سلفه تشغيليه").map(([,j])=>[String(hdr[j]).replace(/\s+/g," ").replace(/\(.*?\)/g,"").trim(),j]);
+async function chunkWrite(coll,rows,old,size){const ch=[];for(let i=0;i<rows.length;i+=size)ch.push(rows.slice(i,i+size));const at=new Date().toISOString();
+  for(let i=0;i<ch.length;i++)await DB.collection(coll).doc("c"+String(i).padStart(3,"0")).set({i,rows:ch[i],at});
+  for(const d of old)if(+d.i>=ch.length)await DB.collection(coll).doc(d._id).delete()}
+function impBestSheet(){const k=S.dr.imp,C=IMPORTS[k];const syn=C.fields.flatMap(f=>f.syn.map(norm));let best=IMPWB.SheetNames[0],bs=-1;
+  for(const n of IMPWB.SheetNames){const ws=IMPWB.Sheets[n];if(!ws||!ws["!ref"])continue;const aoa=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:"",range:0}).slice(0,15);
+    let sc=0;for(const r of aoa){const s=r.filter(c=>{const x=norm(c);return x&&syn.some(y=>x===y)}).length;if(s>sc)sc=s}if(sc>bs){bs=sc;best=n}}return best}
+function accFind(nm,co,c){const k=puKey(nm);if(!k)return null;let C=ACCI.byName[k]||[];
+  if(C.length>1&&co){const c2=C.filter(e=>e.ck===coKey(co));if(c2.length)C=c2}
+  if(C.length>1&&c){const c2=C.filter(e=>Math.abs(e.c-c)<=1);if(c2.length)C=c2}
+  return C.length===1?C[0].id:null}
+function accAttach(){ACCI={byName:{},byPid:{},xByPid:{}};for(const e of E){const k=puKey(e.nm);if(k)(ACCI.byName[k]=ACCI.byName[k]||[]).push(e)}
+  for(const r of ACCP){if(r.prog)continue;const pid=accFind(r.nm,r.co,r.c);if(pid&&!ACCI.byPid[pid])ACCI.byPid[pid]=r}
+  for(const v of ACCX){const pid=accFind(v.nm,v.co,v.c);if(pid)(ACCI.xByPid[pid]=ACCI.xByPid[pid]||[]).push(v)}
+  for(const e of E){e.accp=ACCI.byPid[e.id]||null;e.accx=ACCI.xByPid[e.id]||[];if(e.accp)e.al=RULES.filter(r=>r.f(e)).map(r=>r.id)}}
+const ACCPROG=()=>{const m={};for(const r of ACCP)if(r.prog&&r.code&&!m[r.code])m[r.code]=r.nm;return m};
+const accTol=e=>Math.max(1000,(e.c||0)*0.001);
+function accCmp(r,e){const tot=+r.tot||0,prev=+r.prev||0,cur=+r.cur||0,d=tot-e.sp;
+  if(Math.abs(d)<=accTol(e))return {d,k:"ok"};if(cur>0&&Math.abs(prev-e.sp)<=accTol(e))return {d,k:"cur"};return {d,k:"diff"}}
+const accYears=()=>new Set(ACCX.map(v=>String(v.yr)));
+const ACC_KINDS=[["proj","المشاريع"],["op","التشغيلي"],["mnt","الصيانة"],["pet","النثريات"]];
+const accKind=v=>{const t=norm(v.plan||"");return /نثري/.test(t)?"pet":/صيان/.test(t)?"mnt":/تشغيل/.test(t)?"op":"proj"};
+const ACC_DED=[["ret","تأمينات نظامية"],["tax","ضرائب"],["opr","سلف تشغيلية"],["fine","غرامات تأخيرية"],["perf","كفالة حسن الأداء"]];
+
+IMPORTS.accx={title:"استيراد مستندات الصرف من ملف الحسابات",fields:[
+  {k:"nm",l:"اسم المشروع",req:1,syn:["اسم المشروع"]},{k:"co",l:"اسم الشركة",syn:["اسم الشركة"]},{k:"code",l:"التبويب",syn:["التبويب"]},
+  {k:"c0",l:"مبلغ العقد",t:"num",syn:["الكلفة الكلية (مبلغ العقد)"]},{k:"c",l:"مبلغ العقد بعد التغيير",t:"num",syn:["مبلغ العقد بعد التغيير"]},{k:"cum",l:"المصروف التراكمي",t:"num",syn:["المصروف التراكمي"]},
+  {k:"det",l:"تفاصيل المستند",syn:["تفاصيل المستند"]},{k:"no",l:"رقم المستند",req:1,syn:["رقم المستند"]},{k:"date",l:"تاريخ المستند",t:"date",syn:["تاريخ المستند"]},{k:"yr",l:"سنة المصروف",t:"num",syn:["سنة المصروف"]},
+  {k:"amt",l:"مبلغ المستند",t:"num",req:1,syn:["مبلغ المستند"]},{k:"chq",l:"رقم الصك",syn:["رقم الصك"]},{k:"chqDate",l:"تاريخ الصك",t:"date",syn:["تاريخ الصك"]},{k:"chqAmt",l:"مبلغ الصك",t:"num",syn:["مبلغ الصك"]},
+  {k:"ret",l:"تأمينات نظامية",t:"num",syn:["تأمينات نظامية","تامينات نظاميه"]},{k:"tax",l:"ضرائب",t:"num",syn:["ضرائب"]},{k:"opr",l:"سلف تشغيلية (استقطاع)",t:"num",syn:["سلف تشغيلية"]},
+  {k:"fine",l:"غرامات تأخيرية",t:"num",syn:["غرامات تاخيرية","غرامات تأخيرية"]},{k:"perf",l:"كفالة حسن الأداء",t:"num",syn:["كفالة حسن الأداء","كفالة حسن الاداء"]},{k:"plan",l:"اسم الخطة",syn:["اسم الخطة"]}],
+ check(rows){const I=S.imp;const ac=accAcctCols(I.hdr);const seen=new Set();const ex=new Map(ACCX.map(x=>[x.key,x]));
+  return rows.map((v,i)=>{const nm=String(v.nm||"").trim();if(!nm||/يجب عدم حذف/.test(nm)||!(typeof v.amt==="number"&&v.amt>0))return {v,st:"skip",m:[]};
+   const no=String(v.no||"").replace(/\s+/g," ").trim();if(!no)return {v,st:"err",m:["رقم المستند فارغ"]};
+   const yr=String(v.yr&&!isNaN(v.yr)?Math.round(v.yr):yearOf(v.date)||"");if(!yr)return {v,st:"err",m:["سنة المصروف غير معروفة"]};
+   const r=I.rows[i];let acct="",best=0;for(const [h,j] of ac){const x=+r[j];if(x>best){best=x;acct=h}}
+   Object.assign(v,{nm,no,yr,acct,key:yr+"|"+no});
+   if(seen.has(v.key))return {v,st:"err",m:["رقم المستند مكرر في الملف للسنة نفسها"]};seen.add(v.key);
+   const ded=ACC_DED.reduce((s,[k])=>s+(+v[k]||0),0);const m=[];
+   if(typeof v.chqAmt==="number"&&Math.abs(v.amt-ded-v.chqAmt)>1)m.push(`مبلغ الصك لا يساوي المستند ناقص الاستقطاعات (الفرق ${fmt(v.amt-ded-v.chqAmt)})`);
+   if(!acct)m.push("لم يُحدَّد حساب الصرف في الأعمدة (مصروف / امانات / سلفة تشغيلية)");
+   const o=ex.get(v.key);if(o){const ch=["amt","chqAmt","date","nm","acct"].filter(k=>String(o[k]??"")!==String(v[k]??""));if(!ch.length)return {v,st:"same",m};return {v,st:m.length?"updw":"upd",m,diff:[`تغيّر: ${ch.join("، ")}`]}}
+   return {v,st:m.length?"neww":"new",m}})},
+ async commit(res,file,msg){const map=new Map(ACCX.map(x=>[x.key,x]));const added=[],prev=[];
+  for(const r of res){const v=Object.fromEntries(Object.entries(r.v).filter(([,x])=>x!==undefined&&x!==""&&!(typeof x==="number"&&isNaN(x))));if(map.has(v.key))prev.push(map.get(v.key));else added.push(v.key);map.set(v.key,v)}
+  msg("جارٍ الحفظ…");await chunkWrite("accx",[...map.values()].sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.no).localeCompare(String(b.no))),ACCXC,250);
+  const undo={added,prev};return {counts:{new:added.length,upd:prev.length},undo:JSON.stringify(undo).length<200000?undo:null}},
+ async undo(b){const map=new Map(ACCX.map(x=>[x.key,x]));for(const k of b.undo.added)map.delete(k);for(const p of b.undo.prev)map.set(p.key,p);await chunkWrite("accx",[...map.values()],ACCXC,250)}};
+
+IMPORTS.accp={title:"استيراد سجل المشاريع من ملف الحسابات",fields:[
+  {k:"code",l:"الترقيم",syn:["الترقيم"]},{k:"inv",l:"نوع الاستثمار",syn:["نوع الاستثمار"]},{k:"fasl",l:"فصل",syn:["فصل"]},{k:"mada",l:"مادة",syn:["مادة"]},{k:"naw",l:"نوع",syn:["نوع"]},{k:"seq",l:"تسلسل",syn:["تسلسل"]},
+  {k:"cno",l:"رقم العقد",syn:["رقم العقد"]},{k:"cdt",l:"تاريخ العقد",t:"date",syn:["تاريخ العقد"]},{k:"st",l:"حالة المشروع",syn:["حالة المشروع"]},{k:"plan",l:"اسم الخطة",syn:["اسم الخطة"]},
+  {k:"nm",l:"اسم المشروع",req:1,syn:["اسم المشروع"]},{k:"min",l:"الجهة المستفيدة / الوزارة",syn:["الجهة المستفيدة /الوزارة"]},{k:"dir",l:"الجهة المستفيدة / المديرية",syn:["الجهة المستفيدة /المديرية"]},
+  {k:"co",l:"اسم الشركة",syn:["اسم الشركة"]},{k:"c0",l:"مبلغ العقد",t:"num",syn:["الكلفة الكلية (مبلغ العقد)"]},{k:"c",l:"مبلغ العقد بعد التغيير",t:"num",syn:["مبلغ العقد بعد التغيير"]},
+  {k:"sp",l:"مجموع المصروف الكلي",t:"num",req:1,syn:["مجموع المصروف الكلي"]},{k:"sup",l:"مجموع الإشراف والمراقبة",t:"num",syn:["مجموع الاشراف والمراقبة الكلي"]},
+  {k:"allocT",l:"مجموع التخصيص الكلي",t:"num",syn:["مجموع التخصيص الكلي"]},{k:"allocR",l:"المتبقي من التخصيص الكلي",t:"num",syn:["المتبقي من التخصيص الكلي"]},
+  {k:"opAdv",l:"السلف التشغيلية",t:"num",syn:["السلف التشغيلية"]},{k:"opPaid",l:"المسدد من السلف التشغيلية",t:"num",syn:["المسدد من السلف التشغيلية"]},
+  {k:"prev",l:"مصروف السنين السابقة",t:"num",syn:["مجموع مصروف السنين السابقة بدون اشراف"]},{k:"dist",l:"القضاء",syn:["القضاء"]},{k:"notes",l:"الملاحظات",syn:["الملاحظات"]}],
+ check(rows){const I=S.imp;const yc=I.hdr.map((h,j)=>[norm(h),j]).filter(([h])=>ACCT_RX.test(h));const seen=new Set();const ex=new Map(ACCP.map(x=>[x.key,x]));
+  return rows.map((v,i)=>{const nm=String(v.nm||"").trim();const has=["c0","c","sp","sup","allocT","opAdv"].some(k=>typeof v[k]==="number"&&v[k]>0);
+   if(!nm||!has)return {v,st:"skip",m:[]};const r=I.rows[i];v.cur=yc.reduce((s,[,j])=>s+(+r[j]||0),0);
+   if(!v.code&&v.inv)v.code=[v.inv,v.fasl,v.mada,v.naw].filter(x=>x!==undefined&&x!=="").join("");
+   v.prog=v.plan?undefined:1;v.tot=(typeof v.prev==="number"?v.prev:(+v.sp||0))+v.cur;
+   v.nm=nm;v.key=String(v.code||"")+"|"+puKey(nm)+"|"+String(v.cno||"")+(v.prog?"|P":"");if(seen.has(v.key))v.key+="|"+i;seen.add(v.key);
+   const m=[];if(v.c&&v.sp>v.c+1)m.push("المصروف أكبر من مبلغ العقد");
+   const o=ex.get(v.key);if(!o)return {v,st:m.length?"neww":"new",m};
+   const ch=["c","sp","tot","sup","allocT","opAdv","opPaid","st"].filter(k=>String(o[k]??"")!==String(v[k]??""));
+   return ch.length?{v,st:m.length?"updw":"upd",m,diff:ch.map(k=>`${({c:"العقد",sp:"المصروف",tot:"المصروف مع السنة الحالية",sup:"الإشراف",allocT:"التخصيص",opAdv:"السلف التشغيلية",opPaid:"المسدد منها",st:"الحالة"})[k]}: ${typeof v[k]==="number"?fmt(o[k]):o[k]||"—"} ← ${typeof v[k]==="number"?fmt(v[k]):v[k]}`)}:{v,st:"same",m}})},
+ async commit(res,file,msg){const map=new Map(ACCP.map(x=>[x.key,x]));for(const r of res)map.set(r.v.key,Object.fromEntries(Object.entries(r.v).filter(([,x])=>x!==undefined&&x!==""&&!(typeof x==="number"&&isNaN(x)))));
+  msg("جارٍ الحفظ…");await chunkWrite("accp",[...map.values()],ACCPC,250);return {counts:{new:res.filter(r=>r.st.startsWith("new")).length,upd:res.filter(r=>r.st.startsWith("upd")).length},undo:null}}};
+
+IMPORTS.amana={title:"استيراد استمارة التنفيذ أمانة (المرفوع والمصروف)",fields:[
+  {k:"yr",l:"السنة",syn:["السنة"]},{k:"ono",l:"عدد الأمر الإداري",syn:["عدد الأمر الإداري","عدد الامر الاداري"]},{k:"odate",l:"تاريخ الأمر",syn:["تاريخه"]},
+  {k:"nm",l:"اسم المشروع",req:1,syn:["اسم المشروع"]},{k:"dist",l:"القضاء",syn:["القضاء"]},{k:"amt",l:"مبلغ الأمر الإداري",t:"num",req:1,syn:["مبلغ الأمر الإداري","مبلغ الامر الاداري"]},
+  {k:"raised",l:"المبلغ المرفوع",t:"num",syn:["المبلغ المرفوع"]},{k:"spent",l:"المبلغ المصروف",t:"num",syn:["المبلغ المصروف"]},{k:"notes",l:"ملاحظات الحسابات",syn:["ملاحظات الحسابات"]},{k:"id",l:"المعرّف",syn:["المعرّف","المعرف"]}],
+ check(rows){const ex=new Map(AMN.map(x=>[x.key,x]));const seen=new Set();
+  return rows.map(v=>{const nm=String(v.nm||"").trim();if(!nm||(!(v.amt>0)&&!v.id))return {v,st:"skip",m:[]};v.nm=nm;v.odate=String(v.odate||"").replace(/[\u200e\u200f]/g,"");
+   v.key=v.id?String(v.id):[v.yr,v.ono,puKey(nm)].join("|");if(seen.has(v.key))return {v,st:"err",m:["مكرر في الملف"]};seen.add(v.key);const m=[];
+   if(!(v.amt>0))m.push("مبلغ الأمر الإداري صفر أو فارغ");else if(v.raised>v.amt+1)m.push("المرفوع أكبر من مبلغ الأمر");if(v.spent>(v.raised||0)+1)m.push("المصروف أكبر من المرفوع");
+   const o=ex.get(v.key);if(!o)return {v,st:m.length?"neww":"new",m};
+   const ch=["amt","raised","spent","notes"].filter(k=>v[k]!==undefined&&v[k]!==""&&String(o[k]??"")!==String(v[k]));
+   return ch.length?{v,st:m.length?"updw":"upd",m,diff:ch.map(k=>`${({amt:"مبلغ الأمر",raised:"المرفوع",spent:"المصروف",notes:"الملاحظات"})[k]}: ${typeof v[k]==="number"?fmt(o[k]):o[k]||"—"} ← ${typeof v[k]==="number"?fmt(v[k]):v[k]}`)}:{v,st:"same",m}})},
+ async commit(res){const map=new Map(AMN.map(x=>[x.key,x]));const prev=[],added=[];
+  for(const r of res){const v=Object.fromEntries(Object.entries(r.v).filter(([,x])=>x!==undefined&&x!==""&&!(typeof x==="number"&&isNaN(x))));const o=map.get(v.key);if(o){prev.push(o);map.set(v.key,{...o,...v})}else{added.push(v.key);map.set(v.key,v)}}
+  await chunkWrite("amana",[...map.values()],AMNC,300);const undo={added,prev};return {counts:{new:added.length,upd:prev.length},undo:JSON.stringify(undo).length<200000?undo:null}},
+ async undo(b){const map=new Map(AMN.map(x=>[x.key,x]));for(const k of b.undo.added)map.delete(k);for(const p of b.undo.prev)map.set(p.key,p);await chunkWrite("amana",[...map.values()],AMNC,300)}};
+
+/* مستندات الحسابات */
+function vAccv(){const yrs=[...new Set([CUR_YEAR,...ACCX.map(v=>String(v.yr))])].sort().reverse();if(!S.ayx)S.ayx=yrs.find(y=>ACCX.some(v=>String(v.yr)===y))||CUR_YEAR;
+  const q=norm(S.axq||"");const plans=[...new Set(ACCX.map(v=>v.plan).filter(Boolean))].sort();const accts=[...new Set(ACCX.map(v=>v.acct).filter(Boolean))].sort();
+  const linked=new Map();for(const [pid,l] of Object.entries(ACCI.xByPid||{}))for(const v of l)linked.set(v.key,pid);
+  const YL=ACCX.filter(v=>String(v.yr)===S.ayx);const kc=k=>YL.filter(v=>accKind(v)===k);
+  const L=YL.filter(v=>(!S.axk||accKind(v)===S.axk)&&(!S.axm||String(v.date||"").slice(5,7)===S.axm)&&(!S.axp||v.plan===S.axp)&&(!S.axa||v.acct===S.axa)&&(!q||norm([v.nm,v.co,v.no,v.chq,v.det,v.code].join(" ")).includes(q))).sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.no).localeCompare(String(a.no)));
+  const sum=k=>L.reduce((s,v)=>s+(+v[k]||0),0);const byA={};for(const v of L)byA[v.acct||"غير محدد"]=(byA[v.acct||"غير محدد"]||0)+(+v.amt||0);
+  $("#v-accv").innerHTML=`<div class="vhead"><h2>مستندات الصرف من ملف الحسابات</h2><div class="acts">${canEditBase()?'<button class="btn gold" data-imp="accx">استيراد ملف الحسابات (Expenses)</button><button class="btn" data-imp="accp">سجل المشاريع (Projects)</button>':""}${DL?'<button class="btn ghost" data-xl="accx">تصدير Excel</button>':""}</div></div>
+  <p class="note">ورقة «Expenses» من ملف الحسابات تُقرأ كما هي، وبالصيغة نفسها لملفات التشغيلي والصيانة والنثريات والمشاريع؛ يُصنَّف كل مستند حسب «اسم الخطة» فيه: رقم المستند وتاريخه، والصك، والاستقطاعات، وحساب الصرف (مصروف أو امانات أو سلفة تشغيلية). كل مستند يولّد قيداً محاسبياً، ويُربط بمشروعه في النظام بالاسم والشركة والمبلغ. السنة التي فيها مستندات من الحسابات تُعتمد قيودها من هذه المستندات بدل الصرف المسجل داخل البرنامج، تجنباً للازدواج.</p>
+  <div class="srcbar"><span>السنة:</span>${yrs.map(y=>`<button class="chip" data-ayx="${y}" aria-pressed="${y===S.ayx}">${y}</button>`).join("")}</div>
+  <div class="kpis">${ACC_KINDS.map(([k,l])=>`<button class="kpi" data-axk="${k}" aria-pressed="${S.axk===k}"><span class="l">${l}</span><span class="v">${big(kc(k).reduce((s,v)=>s+(+v.amt||0),0))}</span><span class="s">${fmt(kc(k).length)} مستنداً</span></button>`).join("")}</div>
+  <div class="kpis"><div class="kpi"><span class="l">المستندات${S.axk?" — "+ACC_KINDS.find(x=>x[0]===S.axk)[1]:""}</span><span class="v num">${fmt(L.length)}</span><span class="s">${fmt(L.filter(v=>linked.has(v.key)).length)} مربوط بمشروع</span></div>
+   <div class="kpi"><span class="l">مجموع المستندات</span><span class="v">${big(sum("amt"))}</span><span class="s">الصكوك ${big(sum("chqAmt"))}</span></div>
+   <div class="kpi"><span class="l">الاستقطاعات</span><span class="v">${big(ACC_DED.reduce((s,[k])=>s+sum(k),0))}</span><span class="s">${ACC_DED.filter(([k])=>sum(k)).map(([k,l])=>`${l} ${big(sum(k))}`).join(" · ")||"—"}</span></div>
+   ${Object.entries(byA).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([a,s])=>`<div class="kpi"><span class="l">${esc(a)}</span><span class="v">${big(s)}</span></div>`).join("")}</div>
+  <div class="filters"><input class="inp" type="search" id="axq" placeholder="ابحث بالمشروع أو الشركة أو رقم المستند أو الصك أو التبويب…" value="${esc(S.axq||"")}">
+   <select class="inp" id="axm"><option value="">كل الأشهر</option>${["01","02","03","04","05","06","07","08","09","10","11","12"].map(m=>`<option ${m===S.axm?"selected":""}>${m}</option>`).join("")}</select>
+   <select class="inp" id="axp"><option value="">كل الخطط</option>${plans.map(p=>`<option ${p===S.axp?"selected":""}>${esc(p)}</option>`).join("")}</select>
+   <select class="inp" id="axa"><option value="">كل الحسابات</option>${accts.map(p=>`<option ${p===S.axa?"selected":""}>${esc(p)}</option>`).join("")}</select></div>
+  ${(()=>{S._pg=ACCPROG();return ""})()}${L.length?`<div class="tbl-wrap cards"><table><thead><tr><th>المستند</th><th>المشروع والشركة</th><th>التبويب</th><th>التفاصيل</th><th class="n">مبلغ المستند</th><th class="n">الصك</th><th class="n">الاستقطاعات</th><th>الحساب</th></tr></thead><tbody>
+   ${L.slice(0,S.axshown||200).map(v=>{const pid=linked.get(v.key);const ded=ACC_DED.reduce((s,[k])=>s+(+v[k]||0),0);return `<tr ${pid?`data-id="${pid}"`:""}><td data-l="المستند"><b class="num">${esc(v.no)}</b><div class="pco num">${esc(String(v.date||"").slice(0,10))}</div></td>
+   <td class="wide"><div class="pname">${esc(v.nm)}${pid?"":' <span class="pill s-idle">غير مربوط</span>'}</div><div class="pco">${esc(v.co||"")}${v.plan?" · "+esc(v.plan):""}</div></td><td data-l="التبويب"><span class="num">${esc(v.code||"")}</span>${S._pg[v.code]?`<div class="pco">${esc(S._pg[v.code])}</div>`:""}</td><td data-l="التفاصيل" class="pco">${esc(v.det||"")}</td>
+   <td class="n" data-l="مبلغ المستند"><span class="num">${fmt(v.amt)}</span></td><td class="n" data-l="الصك"><span class="num">${fmt(v.chqAmt)}</span><div class="pco num">${esc(v.chq||"")}</div></td><td class="n" data-l="الاستقطاعات"><span class="num">${ded?fmt(ded):"—"}</span></td><td data-l="الحساب">${esc(v.acct||"—")}</td></tr>`}).join("")}
+  </tbody></table></div>${L.length>(S.axshown||200)?`<div class="more"><button class="btn ghost" data-axmore="1">عرض المزيد (${fmt(L.length-(S.axshown||200))})</button></div>`:""}`
+  :`<div class="empty">${ACCX.length?"لا مستندات تطابق التصفية.":"لم تُستورد مستندات بعد. اضغط «استيراد ملف الحسابات» واختر ملف الحسابات السنوي (xlsm). يختار البرنامج ورقة «Expenses» وصف العناوين تلقائياً."}</div>`}
+  ${impBatches("accx")}${impBatches("accp")}`}
+
+/* مطابقة الحسابات */
+function vRecon(){const items=ACCP.filter(r=>!r.prog),progs=ACCP.filter(r=>r.prog);const rows=[];
+  for(const r of items){const pid=accFind(r.nm,r.co,r.c);const e=pid?EM[pid]:null;rows.push({r,e,...(e?accCmp(r,e):{d:null,k:"nf"})})}
+  const cnt=k=>rows.filter(x=>x.k===k).length;const f=S.rcf||"diff";
+  const L=rows.filter(x=>f==="all"||x.k===f).sort((a,b)=>Math.abs(b.d||0)-Math.abs(a.d||0)||(+b.r.tot||0)-(+a.r.tot||0));
+  const by={};for(const r of items){const p=r.plan;(by[p]=by[p]||{n:0,c:0,tot:0,cur:0,sup:0,op:0});const o=by[p];o.n++;o.c+=+r.c||+r.c0||0;o.tot+=+r.tot||0;o.cur+=+r.cur||0;o.sup+=+r.sup||0;o.op+=(+r.opAdv||0)-(+r.opPaid||0)}
+  const K=[["diff","فرق في المصروف","s-warn","المصروف في الحسابات (مع السنة الحالية) لا يطابق المالية"],["cur","مصروف السنة الحالية غير مسجل","s-info","المالية تطابق السنوات السابقة فقط"],["ok","مطابق","s-done","المصروف متطابق"],["nf","في الحسابات فقط","s-idle","غير موجود في مشاريع المالية"],["all","كل سجل الحسابات","","مشروعاً وبنداً"]];
+  $("#v-recon").innerHTML=`<div class="vhead"><h2>مطابقة المالية مع سجل الحسابات</h2><div class="acts">${canEditBase()?'<button class="btn gold" data-imp="accp">استيراد سجل المشاريع (Projects)</button>':""}${DL?'<button class="btn ghost" data-xl="recon">تصدير Excel</button>':""}</div></div>
+  <p class="note">ورقة «Projects» من ملف الحسابات تحمل لكل مشروع أو بند تبويبه (نوع الاستثمار، الفصل، المادة، النوع) ومبلغ العقد والمصروف للسنوات السابقة ومصروف السنة الحالية (مصروف وامانات) والإشراف والمراقبة والسلف التشغيلية. صفوف البرامج (بلا خطة) تُحفظ برامجَ يُعرف بها كل تبويب ولا تدخل في المطابقة.</p>
+  ${ACCP.length?`<div class="kpis">${K.map(([k,l,c,d])=>`<button class="kpi" data-rcf="${k}" aria-pressed="${f===k}"><span class="l">${c?`<span class="pill ${c}">${l}</span>`:l}</span><span class="v num">${fmt(k==="all"?rows.length:cnt(k))}</span><span class="s">${d}</span></button>`).join("")}</div>
+  <div class="card"><h2>حسب الخطة</h2><div class="tbl-wrap" style="max-height:none"><table><thead><tr><th>الخطة</th><th class="n">العدد</th><th class="n">العقود</th><th class="n">المصروف الكلي</th><th class="n">منه السنة الحالية</th><th class="n">الإشراف والمراقبة</th><th class="n">السلف التشغيلية غير المسددة</th></tr></thead><tbody>
+   ${Object.entries(by).sort((a,b)=>b[1].c-a[1].c).map(([p,v])=>`<tr><td class="pname">${esc(p)}</td><td class="n num">${fmt(v.n)}</td><td class="n num">${fmt(v.c)}</td><td class="n num">${fmt(v.tot)}</td><td class="n num">${fmt(v.cur)}</td><td class="n num">${fmt(v.sup)}</td><td class="n num">${fmt(v.op)}</td></tr>`).join("")}</tbody></table></div></div>
+  ${progs.length?`<details class="card"><summary>البرامج حسب التبويب (${fmt(progs.length)})</summary><div class="tbl-wrap" style="max-height:60vh;margin-top:8px"><table><thead><tr><th>التبويب</th><th>البرنامج</th><th class="n">الكلفة</th><th class="n">المصروف الكلي</th><th class="n">منه السنة الحالية</th></tr></thead><tbody>
+   ${progs.map(r=>`<tr><td class="num">${esc(r.code||"")}</td><td class="pname">${esc(r.nm)}</td><td class="n num">${fmt(r.c||r.c0)}</td><td class="n num">${fmt(r.tot)}</td><td class="n num">${fmt(r.cur)}</td></tr>`).join("")}</tbody></table></div></details>`:""}
+  ${L.length?`<div class="tbl-wrap cards"><table><thead><tr><th>التبويب</th><th>المشروع (الحسابات)</th><th>الخطة</th><th class="n">العقد</th><th class="n">السنوات السابقة</th><th class="n">السنة الحالية</th><th class="n">المصروف في المالية</th><th class="n">الفرق</th></tr></thead><tbody>
+   ${L.slice(0,300).map(({r,e,d,k})=>`<tr ${e?`data-id="${e.id}"`:""}><td data-l="التبويب"><span class="num">${esc(r.code||"")}</span></td><td class="wide"><div class="pname">${esc(r.nm)}</div><div class="pco">${esc(r.co||"")}${r.cno?" · عقد "+esc(r.cno):""}</div></td><td data-l="الخطة">${esc(r.plan||"")}</td>
+   <td class="n" data-l="العقد"><span class="num">${fmt(r.c||r.c0)}</span></td><td class="n" data-l="السنوات السابقة"><span class="num">${fmt(r.prev)}</span></td><td class="n" data-l="السنة الحالية"><span class="num">${fmt(r.cur)}</span></td><td class="n" data-l="المصروف في المالية"><span class="num">${e?fmt(e.sp):"—"}</span></td>
+   <td class="n" data-l="الفرق">${!e?'<span class="pill s-idle">غير مربوط</span>':k==="ok"?'<span class="pill s-done">مطابق</span>':`<b class="num" style="color:var(--warn)">${d>0?"+":""}${fmt(d)}</b>${k==="cur"?'<div class="pco">مصروف السنة الحالية غير مسجل في المالية</div>':""}`}</td></tr>`).join("")}</tbody></table></div>${L.length>300?'<p class="note">يُعرض أول 300.</p>':""}`:'<div class="empty">لا توجد صفوف في هذه الفئة.</div>'}`
+  :`<div class="empty">لم يُستورد سجل المشاريع من ملف الحسابات بعد. اضغط «استيراد سجل المشاريع» واختر ملف الحسابات السنوي؛ يختار البرنامج ورقة «Projects» تلقائياً.</div>`}
+  ${impBatches("accp")}`}
+
+/* التنفيذ أمانة */
+function vAmana(){const yrs=[...new Set(AMN.map(a=>String(a.yr||"")).filter(Boolean))].sort().reverse();const q=norm(S.amq||"");
+  const L=AMN.filter(a=>(!S.amy||String(a.yr)===S.amy)&&(!q||norm([a.nm,a.dist,a.ono].join(" ")).includes(q))).sort((a,b)=>String(b.yr).localeCompare(String(a.yr))||String(a.nm).localeCompare(String(b.nm),"ar"));
+  const s=k=>L.reduce((t,a)=>t+(+a[k]||0),0);
+  $("#v-amana").innerHTML=`<div class="vhead"><h2>مشاريع التنفيذ أمانة</h2><div class="acts">${canEditBase()?'<button class="btn gold" data-imp="amana">استيراد الاستمارة</button>':""}${DL?'<button class="btn ghost" data-xl="amana">تصدير الاستمارة للقسم الهندسي</button>':""}</div></div>
+  <p class="note">استمارة «المرفوع والمصروف» التي يرسلها القسم الهندسي. يُدخل قسم الحسابات المبلغ المرفوع والمصروف لكل مشروع هنا أو في الاستمارة نفسها، ثم يصدّرها بالأعمدة نفسها ومعرّف كل مشروع ليستوردها النظام الهندسي في «💰 ربط المالية».</p>
+  <div class="srcbar"><span>السنة:</span><button class="chip" data-amy="" aria-pressed="${!S.amy}">الكل</button>${yrs.map(y=>`<button class="chip" data-amy="${y}" aria-pressed="${y===S.amy}">${y}</button>`).join("")}</div>
+  <div class="kpis"><div class="kpi"><span class="l">المشاريع</span><span class="v num">${fmt(L.length)}</span><span class="s">${fmt(L.filter(a=>a.raised>0).length)} أُدخل لها مرفوع</span></div>
+   <div class="kpi"><span class="l">مبالغ الأوامر الإدارية</span><span class="v">${big(s("amt"))}</span></div><div class="kpi"><span class="l">المرفوع</span><span class="v">${big(s("raised"))}</span></div>
+   <div class="kpi"><span class="l">المصروف</span><span class="v">${big(s("spent"))}</span><span class="s">نسبة الصرف ${pct(s("amt")?s("spent")/s("amt"):null)}</span></div></div>
+  <div class="filters"><input class="inp" type="search" id="amq" placeholder="ابحث بالاسم أو القضاء أو عدد الأمر…" value="${esc(S.amq||"")}"></div>
+  ${L.length?`<div class="tbl-wrap cards"><table><thead><tr><th>السنة / الأمر</th><th>المشروع</th><th>القضاء</th><th class="n">مبلغ الأمر</th><th class="n">المرفوع</th><th class="n">المصروف</th><th class="n">نسبة الصرف</th><th></th></tr></thead><tbody>
+   ${L.slice(0,S.amshown||200).map(a=>`<tr><td data-l="السنة / الأمر"><span class="num">${esc(a.yr||"")}</span><div class="pco num">${esc(a.ono||"")}${a.odate?" · "+esc(a.odate):""}</div></td><td class="wide pname">${esc(a.nm)}${a.notes?`<div class="pco">${esc(a.notes)}</div>`:""}</td><td data-l="القضاء">${esc(a.dist||"")}</td>
+   <td class="n" data-l="مبلغ الأمر"><span class="num">${fmt(a.amt)}</span></td><td class="n" data-l="المرفوع"><span class="num">${a.raised?fmt(a.raised):"—"}</span></td><td class="n" data-l="المصروف"><span class="num">${a.spent?fmt(a.spent):"—"}</span></td>
+   <td class="n" data-l="نسبة الصرف"><span class="num">${a.amt?pct((+a.spent||0)/a.amt):"—"}</span></td><td>${canWrite()?`<button class="btn ghost sm" data-amedit="${esc(a.key)}">إدخال المبالغ</button>`:""}</td></tr>`).join("")}
+  </tbody></table></div>${L.length>(S.amshown||200)?`<div class="more"><button class="btn ghost" data-ammore="1">عرض المزيد</button></div>`:""}`
+  :`<div class="empty">${AMN.length?"لا نتائج.":"لم تُستورد الاستمارة بعد. اضغط «استيراد الاستمارة» واختر ملف «المرفوع والمصروف» المرسل من القسم الهندسي."}</div>`}
+  ${impBatches("amana")}`}
+function drAmana(){const a=AMN.find(x=>x.key===S.dr.key);if(!a){closeDrawer();return}
+  $("#drawerHost").innerHTML=shell(a.nm,`${esc(a.yr||"")} · أمر ${esc(a.ono||"")} · مبلغ الأمر ${fmt(a.amt)}`,canWrite()?`<form class="fm" id="amf">
+   ${moneyField("am_raised","المبلغ المرفوع (تراكمي)",a.raised)}${moneyField("am_spent","المبلغ المصروف (تراكمي)",a.spent)}
+   <label class="full">ملاحظات الحسابات<input class="inp" id="am_notes" value="${esc(a.notes||"")}"></label>
+   <label class="full">سبب التعديل (مطلوب)<input class="inp" id="am_why"></label>
+   <div class="full acts"><button class="btn" type="submit" id="am_save">حفظ</button><span class="fmsg" id="am_msg"></span></div></form>`:wnote())}
+async function saveAmana(ev){ev.preventDefault();const a=AMN.find(x=>x.key===S.dr.key);const msg=$("#am_msg");msg.className="fmsg err";
+  const raised=money("am_raised"),spent=money("am_spent");if(isNaN(raised)||isNaN(spent)){msg.textContent="تحقق من المبالغ.";return}
+  if(+a.amt>0&&raised>(+a.amt)+1){msg.textContent="المرفوع أكبر من مبلغ الأمر الإداري.";return}if(spent>raised+1){msg.textContent="المصروف أكبر من المرفوع.";return}
+  if(!val("am_why")){msg.textContent="اكتب سبب التعديل.";return}
+  const nv={...a,raised,spent,notes:val("am_notes"),upAt:new Date().toISOString()};$("#am_save").disabled=true;
+  try{await chunkWrite("amana",AMN.map(x=>x.key===a.key?nv:x),AMNC,300);logA("تعديل مبالغ مشروع أمانة",{label:a.nm,amt:spent,d:`المرفوع ${fmt(a.raised)} ← ${fmt(raised)} · المصروف ${fmt(a.spent)} ← ${fmt(spent)} · السبب: ${val("am_why")}`});toast("حُفظت المبالغ");closeDrawer()}
+  catch(err){$("#am_save").disabled=false;failMsg(msg,err)}}
+
+/* بطاقة المشروع */
+function accCard(e){const r=e.accp,X=e.accx||[];if(!r&&!X.length)return "";const tot=X.reduce((s,v)=>s+(+v.amt||0),0);
+  return `<div class="card"><h2>من سجل قسم الحسابات <small>${r&&r.code?"التبويب "+esc(r.code):""}</small></h2>
+   ${r?`<div class="figs"><div class="fig"><div class="l">المصروف في الحسابات (الكلي)</div><div class="v num" style="${accCmp(r,e).k!=="ok"?"color:var(--warn)":""}">${fmt(r.tot)}</div></div>
+    <div class="fig"><div class="l">الإشراف والمراقبة</div><div class="v num">${fmt(r.sup)}</div></div><div class="fig"><div class="l">السنوات السابقة / السنة الحالية</div><div class="v num">${fmt(r.prev)} / ${fmt(r.cur)}</div></div>
+    <div class="fig"><div class="l">السلف التشغيلية / المسدد</div><div class="v num">${fmt(r.opAdv)} / ${fmt(r.opPaid)}</div></div>
+    <div class="fig"><div class="l">الجهة المستفيدة</div><div class="v" style="font-size:12.5px">${esc([r.min,r.dir].filter(Boolean).join(" / ")||"—")}</div></div></div>`:""}
+   ${X.length?`<div class="tbl-wrap" style="margin-top:10px;max-height:none"><table><thead><tr><th>المستند</th><th>التاريخ</th><th>التفاصيل</th><th class="n">المبلغ</th><th class="n">الصك</th><th>الحساب</th></tr></thead><tbody>
+    ${X.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(v=>`<tr><td class="num">${esc(v.no)}</td><td class="num">${esc(String(v.date||"").slice(0,10))}</td><td class="pco">${esc(v.det||"")}</td><td class="n num">${fmt(v.amt)}</td><td class="n num">${fmt(v.chqAmt)}<div class="pco">${esc(v.chq||"")}</div></td><td class="pco">${esc(v.acct||"")}</td></tr>`).join("")}
+    <tr style="font-weight:700"><td colspan="3">المجموع (${X.length} مستنداً)</td><td class="n num">${fmt(tot)}</td><td colspan="2"></td></tr></tbody></table></div>`:""}</div>`}
+
+function accEntries(add){for(const v of ACCX){const amt=+v.amt||0;if(!amt)continue;const dr=v.acct==="سلفة تشغيلية"?"OPADV":"X:"+(v.plan||"غير مصنف");
+  const L=[{k:dr,dr:amt},{k:"BANK",cr:+v.chqAmt||0},{k:"RET",cr:+v.ret||0},{k:"TAX",cr:+v.tax||0},{k:"OPADV",cr:+v.opr||0},{k:"FINE",cr:+v.fine||0},{k:"PERF",cr:+v.perf||0}];
+  const gap=amt-L.slice(1).reduce((s,l)=>s+(l.cr||0),0);if(Math.abs(gap)>=1)L.push(gap>0?{k:"OTHD",cr:gap}:{k:"OTHD",dr:-gap});
+  add(String(v.date||"").slice(0,10)||v.yr+"-12-31",String(v.date||""),"مستند حسابات",`م.ص ${v.no}${v.chq?" · صك "+v.chq:""}`,`${v.nm}${v.det?" — "+v.det:""}${v.acct?" ("+v.acct+")":""}`,L)}}
+function accExport(X,wb,kind){const d=today();
+  if(kind==="accx"){const hdr=["رقم المستند","تاريخ المستند","سنة المصروف","اسم المشروع","اسم الشركة","التبويب","اسم الخطة","تفاصيل المستند","مبلغ المستند","رقم الصك","تاريخ الصك","مبلغ الصك",...ACC_DED.map(x=>x[1]),"حساب الصرف","رمز المشروع في المالية"];
+    const lk=new Map();for(const [pid,l] of Object.entries(ACCI.xByPid||{}))for(const v of l)lk.set(v.key,pid);
+    const rows=ACCX.filter(v=>String(v.yr)===String(S.ayx||CUR_YEAR)).map(v=>[v.no,String(v.date||"").slice(0,10),v.yr,v.nm,v.co||"",v.code||"",v.plan||"",v.det||"",+v.amt||0,v.chq||"",String(v.chqDate||"").slice(0,10),+v.chqAmt||0,...ACC_DED.map(([k])=>+v[k]||0),v.acct||"",lk.get(v.key)||""]);
+    X.utils.book_append_sheet(wb,sheetFrom(X,[hdr,...rows]),"مستندات الحسابات");return `مستندات الحسابات ${S.ayx||CUR_YEAR}.xlsx`}
+  if(kind==="recon"){const hdr=["التبويب","اسم المشروع (الحسابات)","اسم الشركة","الخطة","مبلغ العقد","مصروف السنوات السابقة","مصروف السنة الحالية","المصروف الكلي في الحسابات","المصروف في المالية","الفرق","الحالة","رمز المشروع في المالية"];
+    const KN={ok:"مطابق",cur:"مصروف السنة الحالية غير مسجل في المالية",diff:"فرق",nf:"غير موجود في المالية"};
+    const rows=ACCP.filter(r=>!r.prog).map(r=>{const pid=accFind(r.nm,r.co,r.c);const e=pid?EM[pid]:null;const c=e?accCmp(r,e):{d:"",k:"nf"};return [r.code||"",r.nm,r.co||"",r.plan||"",+r.c||+r.c0||0,+r.prev||0,+r.cur||0,+r.tot||0,e?e.sp:"",c.d,KN[c.k],pid||""]});
+    X.utils.book_append_sheet(wb,sheetFrom(X,[hdr,...rows]),"مطابقة الحسابات");return `مطابقة المالية مع الحسابات ${d}.xlsx`}
+  if(kind==="amana"){const hdr=["ت","السنة","عدد الأمر الإداري","تاريخه","اسم المشروع","القضاء","مبلغ الأمر الإداري","المبلغ المرفوع","المبلغ المصروف","المتبقي من المرفوع","المتبقي من مبلغ الأمر","نسبة الصرف %","ملاحظات الحسابات","المعرّف"];
+    const rows=AMN.map((a,i)=>[i+1,a.yr||"",a.ono||"",a.odate||"",a.nm,a.dist||"",+a.amt||0,a.raised!=null?+a.raised:"",a.spent!=null?+a.spent:"",(+a.raised||0)-(+a.spent||0),(+a.amt||0)-(+a.spent||0),a.amt?Math.round((+a.spent||0)/a.amt*1000)/10:0,a.notes||"",a.id||""]);
+    const aoa=[["استمارة الحسابات — المرفوع والمصروف — مشاريع التنفيذ أمانة — كل السنوات"],["أُعدّت من برنامج الشؤون المالية بتاريخ "+d+". لا يُغيَّر عمود «المعرّف». يُستورد في النظام الهندسي بـ«💰 ربط المالية»."],[],hdr,...rows];
+    X.utils.book_append_sheet(wb,sheetFrom(X,aoa,{hdrRow:3}),"المرفوع والمصروف");return `استمارة المرفوع والمصروف - أمانة ${d}.xlsx`}
+  return null}
+
+const GROUPS={inv:{t:"الموازنة الاستثمارية",v:["dash","projects","advances","allocs","guar","alerts","companies","eng"]},op:{t:"الموازنة التشغيلية",v:["op","opx","emps"]},acc:{t:"المحاسبة",v:["jv","ledger","tb","coa"]},accf:{t:"ملفات الحسابات",v:["accv","recon","amana"]}};
 const COMMON=["reports","journal"];
-const TABN={dash:"لوحة القيادة",projects:"المشاريع",advances:"السلف",allocs:"التخصيصات",guar:"خطابات الضمان",alerts:"الإنذار المبكر",companies:"الشركات",eng:"الربط الهندسي",op:"الأبواب والتخصيصات",opx:"مستندات الصرف",emps:"سجل الموظفين",jv:"القيود اليومية",ledger:"دفتر الأستاذ",tb:"ميزان المراجعة",coa:"دليل الحسابات",reports:"التقارير",journal:"سجل الحركات"};
+const TABN={accv:"مستندات الحسابات",recon:"مطابقة الحسابات",amana:"التنفيذ أمانة",dash:"لوحة القيادة",projects:"المشاريع",advances:"السلف",allocs:"التخصيصات",guar:"خطابات الضمان",alerts:"الإنذار المبكر",companies:"الشركات",eng:"الربط الهندسي",op:"الأبواب والتخصيصات",opx:"مستندات الصرف",emps:"سجل الموظفين",jv:"القيود اليومية",ledger:"دفتر الأستاذ",tb:"ميزان المراجعة",coa:"دليل الحسابات",reports:"التقارير",journal:"سجل الحركات"};
 function renderNav(v){for(const [g,o] of Object.entries(GROUPS))if(o.v.includes(v))S.grp=g;if(!S.grp)S.grp="inv";
   const cnt={advances:ADV.filter(a=>["raised","audited","ready","partial"].includes(a.stage)).length,guar:GU.filter(g=>g.st==="active"&&daysTo(g.exp)<=30).length,allocs:Object.values(ALLOC).filter(r=>r.yr===CUR_YEAR&&r.avail<0).length,alerts:E.filter(e=>e.al.some(a=>a==="over"||a==="fasakh"||a==="commit")).length,op:opAgg(CUR_YEAR).filter(r=>r.avail<0).length};
   $("#groups").innerHTML=Object.entries(GROUPS).map(([g,o])=>`<button class="grp" data-grp="${g}" aria-pressed="${g===S.grp}">${o.t}</button>`).join("");
@@ -1535,7 +1742,7 @@ function shell(title,sub,body){return `<div class="scrim" id="scrim"></div><asid
 function renderDrawer(first){
   if(!S.dr){$("#drawerHost").innerHTML="";return}
   const sc=$("aside.drawer")?.scrollTop||0;
-  if(S.dr.kind==="project")drProject();else if(S.dr.kind==="newProject")drNewProject();else if(S.dr.kind==="newAdv"||S.dr.kind==="newG")drPickProject();else if(S.dr.kind==="newAlloc")drNewAlloc();else if(S.dr.kind==="alloc")drAlloc();else if(S.dr.kind==="unlock")drUnlock();else if(S.dr.kind==="chpw")drChpw();else if(S.dr.kind==="editAdv")drEditAdv();else if(S.dr.kind==="bulkPay")drBulk();else if(S.dr.kind==="opLine")drOpLine();else if(S.dr.kind==="opVoucher")drOpVoucher();else if(S.dr.kind==="emp")drEmp();else if(S.dr.kind==="import")drImport();else if(S.dr.kind==="jvNew")drJvNew();else if(S.dr.kind==="coa")drCoa();
+  if(S.dr.kind==="project")drProject();else if(S.dr.kind==="newProject")drNewProject();else if(S.dr.kind==="newAdv"||S.dr.kind==="newG")drPickProject();else if(S.dr.kind==="newAlloc")drNewAlloc();else if(S.dr.kind==="alloc")drAlloc();else if(S.dr.kind==="unlock")drUnlock();else if(S.dr.kind==="chpw")drChpw();else if(S.dr.kind==="editAdv")drEditAdv();else if(S.dr.kind==="bulkPay")drBulk();else if(S.dr.kind==="opLine")drOpLine();else if(S.dr.kind==="opVoucher")drOpVoucher();else if(S.dr.kind==="emp")drEmp();else if(S.dr.kind==="import")drImport();else if(S.dr.kind==="amana")drAmana();else if(S.dr.kind==="jvNew")drJvNew();else if(S.dr.kind==="coa")drCoa();
   $("#xb").onclick=closeDrawer;$("#scrim").onclick=closeDrawer;
   const dw=$("aside.drawer");if(first)$("#xb").focus();else dw.scrollTop=sc;
   dw.addEventListener("input",()=>{S.dirty=true});
@@ -1563,6 +1770,7 @@ function drProject(){
     ${al.length?`<div class="card"><h2>تنبيهات هذا المشروع</h2><ul class="alist">${al.map(r=>`<li class="${r.sev==="bad"?"":r.sev}">${esc(r.t)}</li>`).join("")}</ul></div>`:""}
 
     ${engCard(e)}
+    ${accCard(e)}
     <div class="card"><h2>السلف <small>${e.baseAdvN?`سُجّلت ${e.baseAdvN} سلفة في ملف Excel`:""}</small></h2>
      ${e.advs.length?`<div class="tbl-wrap cards" style="max-height:none"><table><thead><tr><th>ت</th><th>السلفة</th><th class="n">الإجمالي</th><th class="n">الصافي</th><th>المرحلة</th><th>الإجراء</th></tr></thead><tbody>${advRows(e.advs,"dr")}</tbody></table></div>`:`<p class="note">لا توجد سلف مسجلة في النظام لهذا المشروع.</p>`}
      ${e.legacyLeft>0?`<div class="netbox" style="margin-top:10px"><span>رصيد سلف غير مصروفة من ملف Excel</span><b class="num">${fmt(e.legacyLeft)}</b>${canWrite()?`<button class="btn ghost sm" data-legacy="${e.id}">تحويله إلى سلفة جاهزة للصرف</button>`:`<span class="pco">لصرف جزء منه حوّله إلى سلفة بعد فتح التعديل</span>`}</div>`:""}
@@ -1658,6 +1866,7 @@ function bindForms(){
   const eb=$("#editbox");if(eb)eb.ontoggle=()=>{if(S.dr)S.dr.edit=eb.open};
   const nf=$("#npf");if(nf)nf.onsubmit=saveProject;
   const gf=$("#gf");if(gf)gf.onsubmit=saveG;
+  const amf=$("#amf");if(amf)amf.onsubmit=saveAmana;
   const ulf=$("#ulf");if(ulf)ulf.onsubmit=doUnlock;
   const cpf=$("#cpf");if(cpf)cpf.onsubmit=doChpw;
   const eaf=$("#eaf");if(eaf)eaf.onsubmit=saveEditAdv;
@@ -1807,7 +2016,7 @@ function advLogSheet(XLSX,list){const hdr=["ت","المصدر","اسم المش�
 async function exportXL(kind){
   if(!DL){toast("تنزيل الملفات غير متاح في هذا العرض");return}
   let XLSX;try{XLSX=await loadXLSX()}catch(_){toast("تعذّر تحميل مكتبة Excel. تحقق من الاتصال.");return}
-  const wb=newWB(XLSX);const d=today();let fn=opExport(XLSX,wb,kind);
+  const wb=newWB(XLSX);const d=today();let fn=opExport(XLSX,wb,kind)||accExport(XLSX,wb,kind);
   if(fn){}else if(kind==="main"){XLSX.utils.book_append_sheet(wb,mainSheet(XLSX,E.filter(e=>e.src===SRC_MAIN)),"الموقف المالي");fn=`الموقف المالي ${d}.xlsx`}
   else if(kind==="all"){XLSX.utils.book_append_sheet(wb,mainSheet(XLSX,E,true),"الموقف الشامل");fn=`الموقف المالي الشامل ${d}.xlsx`}
   else if(kind==="list"){XLSX.utils.book_append_sheet(wb,mainSheet(XLSX,filtered(),true),"المشاريع");fn=`قائمة المشاريع ${d}.xlsx`}
@@ -1842,7 +2051,7 @@ async function exportXL(kind){
   catch(err){if(err&&err.code!=="declined")toast("تعذّر حفظ الملف")}}
 
 /* التنقل */
-const VIEWS={eng:vEng,op:vOp,opx:vOpx,emps:vEmps,jv:vJv,ledger:vLedger,tb:vTb,coa:vCoa,dash:vDash,projects:vProjects,advances:vAdvances,allocs:vAllocs,guar:vGuar,reports:vReports,alerts:vAlerts,companies:vCompanies,journal:vJournal};
+const VIEWS={accv:vAccv,recon:vRecon,amana:vAmana,eng:vEng,op:vOp,opx:vOpx,emps:vEmps,jv:vJv,ledger:vLedger,tb:vTb,coa:vCoa,dash:vDash,projects:vProjects,advances:vAdvances,allocs:vAllocs,guar:vGuar,reports:vReports,alerts:vAlerts,companies:vCompanies,journal:vJournal};
 function cur(){const h=location.hash.slice(1);return VIEWS[h]?h:"dash"}
 function render(){renderLock();const v=cur();const ae=document.activeElement;const keep=ae&&ae.id&&!ae.closest("aside")?{id:ae.id,s:ae.selectionStart}:null;
   for(const k in VIEWS)$("#v-"+k).hidden=k!==v;
@@ -1855,11 +2064,18 @@ function go(v){if(location.hash==="#"+v)render();else location.hash=v;window.scr
 addEventListener("hashchange",render);
 
 document.addEventListener("click",ev=>{
-  const t=ev.target.closest("[data-src],[data-plan],[data-st],[data-co],[data-rule],[data-id],[data-clr],[data-open],[data-xl],[data-astage],[data-act],[data-doact],[data-cancelact],[data-advform],[data-pickp],[data-gact],[data-cancelgact],[data-dogact],[data-gform],[data-g5],[data-ayr],[data-alloc],[data-goproj],[data-gst],[data-enf],[data-unlock],[data-lock],[data-editadv],[data-legacy],[data-loanform],[data-lact],[data-dolact],[data-cancellact],[data-engcno],[data-engadd],[data-grp],[data-imp],[data-tpl],[data-oyr],[data-opline],[data-xact],[data-doxact],[data-cancelxact],[data-xmore],[data-emp],[data-emore],[data-jact],[data-dojact],[data-canceljact],[data-addjl],[data-undo],[data-impgo],[data-ledger],#moreb");
+  const t=ev.target.closest("[data-src],[data-plan],[data-st],[data-co],[data-rule],[data-id],[data-clr],[data-open],[data-xl],[data-astage],[data-act],[data-doact],[data-cancelact],[data-advform],[data-pickp],[data-gact],[data-cancelgact],[data-dogact],[data-gform],[data-g5],[data-ayr],[data-alloc],[data-goproj],[data-gst],[data-enf],[data-unlock],[data-lock],[data-editadv],[data-legacy],[data-loanform],[data-lact],[data-dolact],[data-cancellact],[data-engcno],[data-engadd],[data-grp],[data-imp],[data-tpl],[data-oyr],[data-opline],[data-xact],[data-doxact],[data-cancelxact],[data-xmore],[data-emp],[data-emore],[data-jact],[data-dojact],[data-canceljact],[data-addjl],[data-undo],[data-impgo],[data-ledger],[data-ayx],[data-axk],[data-axmore],[data-rcf],[data-amy],[data-ammore],[data-amedit],#moreb");
   if(!t)return;
   if(t.dataset.engcno){engSaveCno(t);return}
   if(t.dataset.engadd){engAdd(t);return}
   if(t.dataset.grp){go(GROUPS[t.dataset.grp].v[0]);return}
+  if(t.dataset.ayx){S.ayx=t.dataset.ayx;S.axshown=200;vAccv();return}
+  if(t.dataset.axk){S.axk=S.axk===t.dataset.axk?"":t.dataset.axk;S.axshown=200;vAccv();return}
+  if(t.dataset.axmore){S.axshown=(S.axshown||200)+300;vAccv();return}
+  if(t.dataset.rcf){S.rcf=t.dataset.rcf;vRecon();return}
+  if(t.dataset.amy!==undefined&&t.matches("[data-amy]")){S.amy=t.dataset.amy;S.amshown=200;vAmana();return}
+  if(t.dataset.ammore){S.amshown=(S.amshown||200)+300;vAmana();return}
+  if(t.dataset.amedit){const d={kind:"amana",key:t.dataset.amedit};if(!isUnlocked()){S.after=d;openDrawer({kind:"unlock"});return}openDrawer(d);return}
   if(t.dataset.imp){const d={kind:"import",imp:t.dataset.imp};S.imp=null;IMPWB=null;if(!isUnlocked()){S.after=d;openDrawer({kind:"unlock"});return}openDrawer(d);return}
   if(t.dataset.tpl){impTemplate(t.dataset.tpl);return}
   if(t.dataset.oyr){S.oyr=t.dataset.oyr;render();return}
@@ -1924,6 +2140,8 @@ let qt;document.addEventListener("input",ev=>{const id=ev.target.id;
   if(id==="eq"){clearTimeout(qt);qt=setTimeout(()=>{S.eq=ev.target.value;vEmps();const q=$("#eq");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}
   if(id==="engq"){clearTimeout(qt);qt=setTimeout(()=>{S.engq=ev.target.value;vEng();const q=$("#engq");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}
   if(id==="gq"){clearTimeout(qt);qt=setTimeout(()=>{S.gq=ev.target.value;vGuar();const q=$("#gq");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}
+  if(id==="axq"){clearTimeout(qt);qt=setTimeout(()=>{S.axq=ev.target.value;S.axshown=200;vAccv();const q=$("#axq");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}
+  if(id==="amq"){clearTimeout(qt);qt=setTimeout(()=>{S.amq=ev.target.value;S.amshown=200;vAmana();const q=$("#amq");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}
   if(id==="aq"){clearTimeout(qt);qt=setTimeout(()=>{S.aq=ev.target.value;vAdvances();const q=$("#aq");q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}});
 document.addEventListener("change",ev=>{const id=ev.target.id;
   if(ev.target.dataset&&ev.target.dataset.engsel!==undefined){const s=S.engSel||(S.engSel=new Set());const f=ev.target.dataset.engsel;ev.target.checked?s.add(f):s.delete(f);const b=$("[data-engadd]");if(b){b.disabled=!s.size;b.dataset.sure="";b.textContent=`إضافة المختار إلى المالية (${fmt(s.size)})`}const a=$("#engall");return}
@@ -1931,6 +2149,7 @@ document.addEventListener("change",ev=>{const id=ev.target.id;
   if(id==="engfile"&&ev.target.files&&ev.target.files[0])engUpload(ev.target.files[0]);
   if(id==="rpct"){S.rpct=Math.min(100,Math.max(1,+ev.target.value||20))}
   if(id==="xcode"){S.xcode=ev.target.value;vOpx()}
+  if(id==="axm"||id==="axp"||id==="axa"){S[id]=ev.target.value;S.axshown=200;vAccv()}
   if(id==="edept"){S.edept=ev.target.value;vEmps()}
   if(id==="est"){S.est=ev.target.value;vEmps()}
   if(id==="amon"){S.amon=ev.target.value||today().slice(0,7);render()}
@@ -1951,7 +2170,7 @@ setInterval(()=>{try{if(window.ANBAR_DESKTOP&&window.ANBAR_DESKTOP.engStamp){con
   claude.use("user").then(async u=>{USER=u;if(u){try{UID=await u.id()}catch(_){}try{CANW=await u.can("data.write")}catch(_){}render();if(S.dr&&!S.dirty)renderDrawer()}}).catch(()=>{});
   const db=await claude.use("db").catch(()=>null);
   if(!db){clearTimeout(timer);DB=false;sync.textContent="الحفظ المشترك غير متاح";render();return}
-  const got={txns:false,advances:false,projects:false,allocs:false,guarantees:false,loans:false,log:false,oplines:false,opexp:false,emps:false,jvs:false,imports:false};
+  const got={txns:false,advances:false,projects:false,allocs:false,guarantees:false,loans:false,log:false,oplines:false,opexp:false,emps:false,jvs:false,imports:false,accx:false,accp:false,amana:false};
   const resolveNames=async()=>{const ids=[...new Set([...TX.map(t=>t.by),...NP.map(p=>p.by),...ADV.flatMap(a=>(a.hist||[]).map(h=>h.by)),...AL.map(a=>a.by),...GU.flatMap(g=>(g.hist||[]).map(h=>h.by)),...(SET.hist||[]).map(h=>h.by),...LO.map(l=>l.by),...LOG.map(l=>l.by)].filter(x=>x&&!NAMES[x]))];
     if(USER&&ids.length&&USER.profiles){try{const ps=await USER.profiles(ids.slice(0,64));for(const i of ids)NAMES[i]=(ps[i]&&ps[i].name)||"مستخدم";if(cur()==="journal")vJournal()}catch(_){}}};
   const onData=()=>{clearTimeout(timer);DB=db;const ok=Object.values(got).every(Boolean);
@@ -1964,6 +2183,8 @@ setInterval(()=>{try{if(window.ANBAR_DESKTOP&&window.ANBAR_DESKTOP.engStamp){con
   L1("opexp","opexp",a=>{OPX=a.filter(v=>v&&v.code)});
   L1("jvs","jvs",a=>{JVS=a.filter(j=>j&&j.lines)});
   L1("imports","imports",a=>{IMPB=a});
+  const LC=(c,f)=>db.collection(c).orderBy("i","asc").limit(1000).onSnapshot(s=>{const C=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(+a.i)-(+b.i));f(C,C.flatMap(x=>x.rows||[]));got[c]=true;onData()},fail);
+  LC("accx",(c,r)=>{ACCXC=c;ACCX=r});LC("accp",(c,r)=>{ACCPC=c;ACCP=r});LC("amana",(c,r)=>{AMNC=c;AMN=r});
   db.collection("emps").orderBy("i","asc").limit(1000).onSnapshot(s=>{EMPC=s.docs.map(d=>({_id:d.id,...d.data()})).sort((a,b)=>(+a.i)-(+b.i));EMP=EMPC.flatMap(c=>c.rows||[]);got.emps=true;onData()},fail);
   db.collection("settings").doc("coa").onSnapshot(s=>{const d=(s.exists&&s.data())||{};COA={map:d.map||{},custom:d.custom||[]};refreshAll()},()=>{});
   db.collection("loans").orderBy("at","desc").limit(1000).onSnapshot(s=>{LO=s.docs.map(d=>({_id:d.id,...d.data()})).filter(l=>l&&l.pid);got.loans=true;onData()},fail);
